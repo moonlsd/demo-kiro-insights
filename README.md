@@ -11,6 +11,28 @@ Kiro (us-east-1) ─OTel─► CloudFront (edge token check) → internal ALB �
 - **Ingress:** the PoC uses a public, token-protected CloudFront endpoint. Production uses AWS PrivateLink by default, with the domain, certificate and endpoint service provided by the customer ([docs/11](docs/11-ingress-security.md)).
 - **User identities:** stored as Kiro sends them. Masking them and enriching users from an external IdP are customer responsibilities ([docs/05](docs/05-transformer.md#55-user-identity-what-is-in-scope)).
 
+## Dashboards
+
+The PoC installs 5 dashboards in OpenSearch Dashboards. The screenshots below show simulated data for 25 users (`simulate daily` and `simulate events`).
+
+**Dashboard list.** The 5 Kiro dashboards with their descriptions.
+
+![Dashboards list in OpenSearch Dashboards](docs/images/dashboards-list.png)
+
+**Kiro - Executive summary** (last 30 days). Active users, credits, overage, messages and conversations, with daily active users by client type and daily credits by subscription tier.
+
+![Kiro - Executive summary dashboard](docs/images/executive-summary.png)
+
+**Kiro - Users and utilization** (last 2 weeks). Per-user credits, credit limit, active days and overage cap, and the users who went into overage.
+
+![Kiro - Users and utilization dashboard](docs/images/users-and-utilization.png)
+
+**Kiro - Live activity** (last 3 hours). Real-time events: LLM requests, credits, p95 response time, tool calls and answers cut off, with requests per minute by model and response time percentiles.
+
+![Kiro - Live activity dashboard](docs/images/live-activity.png)
+
+The other two dashboards, **Kiro - Models, tools and MCP** and **Kiro - Data quality**, are described in [docs/06 §6.4](docs/06-deployment-guide.md#64-smoke-test-with-synthetic-data).
+
 ## Quick start
 
 Prerequisites: AWS CLI v2, Node.js 20+, Python 3.10+, and administrator access to the account that holds the Kiro profile. If VPC Block Public Access is on in the platform Region, read [docs/11 §11.3](docs/11-ingress-security.md#113-vpc-block-public-access) first.
@@ -62,7 +84,7 @@ Details, effects (read-only, changes, destructive) and when to use each: [docs/1
 
 | Path | Contents |
 |---|---|
-| `docs/` | 15 documents: research, options, architecture, metrics, transformer, deployment, demo, troubleshooting, production hardening, decisions, ingress security and VPC BPA, CSV backfill, multi-account, alerting, command reference ([index](docs/README.md)) |
+| `docs/` | 15 documents: research, options, architecture, metrics, transformer, deployment, demo, troubleshooting, production hardening, decisions, ingress security and VPC BPA, CSV backfill, multi-account, alerting, command reference ([index](docs/README.md)); dashboard screenshots in `docs/images/` |
 | `infra/` | AWS CDK (TypeScript): `KiroInsights-KiroSide` (Kiro account, us-east-1) and `KiroInsights-Platform` (ap-southeast-1) |
 | `collector/collector.yaml` | OpenTelemetry Collector config: auth, filter, transforms, SigV4 export |
 | `pipeline/kiro-insights-pipeline.yaml` | OpenSearch Ingestion pipeline: archive, flatten, routing, idempotent writes, retries and DLQ |

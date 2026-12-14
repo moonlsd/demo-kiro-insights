@@ -97,6 +97,8 @@ Choose the **Global** tenant if asked. Open **Dashboards → Kiro - Executive su
 | Kiro - Live activity | Last hour (default), refreshes every 30 s | Requests per minute, latency percentiles, tool outcomes. Run `simulate events` again if the last run is over an hour old. |
 | Kiro - Data quality | Last 30 days | Days with data, documents per day, tool-call delay |
 
+Screenshots of the expected result are in [images/](images/) and in the [README](../README.md#dashboards).
+
 If widgets show errors after a fix, hard-reload the page (Cmd+Shift+R or Ctrl+Shift+R). Dashboards keeps index patterns in memory for the page session.
 
 ## 6.5 Connect Kiro
