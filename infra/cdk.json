@@ -1,0 +1,41 @@
+{
+  "app": "npx ts-node --prefer-ts-exts bin/app.ts",
+  "watch": {
+    "include": [
+      "**"
+    ],
+    "exclude": [
+      "README.md",
+      "cdk*.json",
+      "**/*.d.ts",
+      "**/*.js",
+      "node_modules",
+      "cdk.out"
+    ]
+  },
+  "context": {
+    "kiroInsights": {
+      "kiroAccount": "",
+      "platformAccount": "",
+      "kiroRegion": "us-east-1",
+      "platformRegion": "ap-southeast-1",
+      "edgeTokenCheck": true,
+      "csvBackfill": true,
+      "allowedCidrs": [],
+      "alertEmail": "",
+      "opensearchVersion": "2.19",
+      "opensearchInstanceType": "t3.medium.search",
+      "opensearchDataNodes": 1,
+      "opensearchVolumeGb": 20,
+      "collectorImage": "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.166.0",
+      "collectorDesiredCount": 1,
+      "osiMinUnits": 1,
+      "osiMaxUnits": 2,
+      "archiveRetentionDays": 90
+    },
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/core:target-partitions": [
+      "aws"
+    ]
+  }
+}

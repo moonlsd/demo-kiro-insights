@@ -1,0 +1,139 @@
+{
+  "index_patterns": [
+    "kiro-events-*"
+  ],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "event_time": {
+          "type": "date"
+        },
+        "observed_at": {
+          "type": "date"
+        },
+        "time": {
+          "type": "date_nanos"
+        },
+        "ingest_lag_ms": {
+          "type": "long"
+        },
+        "credits_used": {
+          "type": "double"
+        },
+        "credits_overage": {
+          "type": "double"
+        },
+        "tool_call_count": {
+          "type": "integer"
+        },
+        "response_duration_ms": {
+          "type": "long"
+        },
+        "tool_duration_ms": {
+          "type": "long"
+        },
+        "usage_limit": {
+          "type": "long"
+        },
+        "overage_cap": {
+          "type": "double"
+        },
+        "request_subagent": {
+          "type": "boolean"
+        },
+        "answer_cut_off": {
+          "type": "boolean"
+        },
+        "overage_enabled": {
+          "type": "boolean"
+        },
+        "tool_calls": {
+          "type": "keyword",
+          "ignore_above": 2048
+        },
+        "tool_calls_map": {
+          "type": "flat_object"
+        },
+        "event_name": {
+          "type": "keyword"
+        },
+        "doc_id": {
+          "type": "keyword"
+        },
+        "message_id": {
+          "type": "keyword"
+        },
+        "tool_use_id": {
+          "type": "keyword"
+        },
+        "user_id": {
+          "type": "keyword"
+        },
+        "user_email": {
+          "type": "keyword"
+        },
+        "client_type": {
+          "type": "keyword"
+        },
+        "client_version": {
+          "type": "keyword"
+        },
+        "model_name": {
+          "type": "keyword"
+        },
+        "conversation_id": {
+          "type": "keyword"
+        },
+        "root_conversation_id": {
+          "type": "keyword"
+        },
+        "agent_mode": {
+          "type": "keyword"
+        },
+        "subscription_tier": {
+          "type": "keyword"
+        },
+        "tool_name": {
+          "type": "keyword"
+        },
+        "tool_kind": {
+          "type": "keyword"
+        },
+        "tool_outcome": {
+          "type": "keyword"
+        },
+        "tool_agent_mode": {
+          "type": "keyword"
+        },
+        "error_type": {
+          "type": "keyword"
+        },
+        "mcp_server": {
+          "type": "keyword"
+        },
+        "skill_name": {
+          "type": "keyword"
+        },
+        "source": {
+          "type": "keyword"
+        },
+        "profile_id": {
+          "type": "keyword"
+        },
+        "account_id": {
+          "type": "keyword"
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Kiro real-time events (kiro.chat.message, kiro.tool.call)",
+    "source": "poc-kiro-insights"
+  }
+}

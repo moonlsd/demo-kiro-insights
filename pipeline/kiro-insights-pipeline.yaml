@@ -1,0 +1,139 @@
+# Kiro Insights PoC - Amazon OpenSearch Ingestion pipeline (Data Prepper configuration, version 2)
+#
+# The CDK stack replaces the {{PLACEHOLDERS}} at deploy time:
+#   {{REGION}}            Region of the pipeline and the domain
+#   {{DOMAIN_ENDPOINT}}   https://search-....es.amazonaws.com
+#   {{PIPELINE_ROLE_ARN}} IAM role the pipeline uses for OpenSearch and S3
+#   {{ARCHIVE_BUCKET}}    S3 bucket for the raw archive and the dead-letter queue
+#
+# The collector has already normalized the attributes (snake_case names, doc_id, metric,
+# activity_date, breakdown...). This pipeline only:
+#   1. archives every record unchanged to S3 (raw/),
+#   2. moves the attributes to the top level of the document and drops the OTLP envelope,
+#   3. writes to OpenSearch with doc_id as the document _id, so re-sent data overwrites.
+
+version: "2"
+
+kiro-entry:
+  source:
+    otlp:
+      metrics_path: "/kiro-insights/v1/metrics"
+      logs_path: "/kiro-insights/v1/logs"
+      # Required by OpenSearch Ingestion for an otlp source. Kiro sends no traces, and the
+      # collector, ALB and edge function don't forward /v1/traces, so this path stays unused.
+      traces_path: "/kiro-insights/v1/traces"
+  route:
+    - daily: 'getEventType() == "METRIC"'
+    - events: 'getEventType() == "LOG"'
+  sink:
+    - pipeline:
+        name: kiro-daily
+        routes: [daily]
+    - pipeline:
+        name: kiro-events
+        routes: [events]
+    # Raw archive of everything that arrives, for replay and audit.
+    - s3:
+        aws:
+          region: "{{REGION}}"
+          sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+        bucket: "{{ARCHIVE_BUCKET}}"
+        object_key:
+          path_prefix: "raw/%{yyyy}/%{MM}/%{dd}/"
+        codec:
+          ndjson: {}
+        compression: gzip
+        threshold:
+          event_collect_timeout: "120s"
+          maximum_size: "50mb"
+
+kiro-daily:
+  source:
+    pipeline:
+      name: kiro-entry
+  processor:
+    - flatten:
+        source: "attributes"
+        target: ""
+        remove_processed_fields: true
+    - delete_entries:
+        with_keys: ["attributes", "resource", "instrumentationScope", "scope", "schemaUrl", "flags",
+                    "exemplars", "metadata", "description", "unit", "isMonotonic",
+                    "aggregationTemporality", "startTime", "serviceName"]
+  sink:
+    - opensearch:
+        hosts: ["{{DOMAIN_ENDPOINT}}"]
+        aws:
+          region: "{{REGION}}"
+          sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+        index: "kiro-daily-${/activity_year}"
+        document_id: "${/doc_id}"
+        action: index
+        dlq:
+          s3:
+            bucket: "{{ARCHIVE_BUCKET}}"
+            key_path_prefix: "dlq/daily/"
+            region: "{{REGION}}"
+            sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+
+kiro-events:
+  source:
+    pipeline:
+      name: kiro-entry
+  processor:
+    - flatten:
+        source: "attributes"
+        target: ""
+        remove_processed_fields: true
+    - delete_entries:
+        with_keys: ["attributes", "resource", "instrumentationScope", "scope", "schemaUrl", "flags",
+                    "body", "severity", "severityText", "severityNumber", "droppedAttributesCount",
+                    "traceId", "spanId", "observedTimestamp", "observedTime", "eventName", "serviceName"]
+    - parse_json:
+        source: "tool_calls"
+        destination: "tool_calls_map"
+        parse_when: '/tool_calls != null'
+  route:
+    - chat: '/event_name == "kiro.chat.message"'
+    - tool: '/event_name == "kiro.tool.call"'
+    - other: '/event_name != "kiro.chat.message" and /event_name != "kiro.tool.call"'
+  sink:
+    - opensearch:
+        routes: [chat]
+        hosts: ["{{DOMAIN_ENDPOINT}}"]
+        aws:
+          region: "{{REGION}}"
+          sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+        index: "kiro-events-chat-%{yyyy.MM}"
+        document_id: "${/doc_id}"
+        action: index
+        dlq:
+          s3:
+            bucket: "{{ARCHIVE_BUCKET}}"
+            key_path_prefix: "dlq/events-chat/"
+            region: "{{REGION}}"
+            sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+    - opensearch:
+        routes: [tool]
+        hosts: ["{{DOMAIN_ENDPOINT}}"]
+        aws:
+          region: "{{REGION}}"
+          sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+        index: "kiro-events-tool-%{yyyy.MM}"
+        document_id: "${/doc_id}"
+        action: index
+        dlq:
+          s3:
+            bucket: "{{ARCHIVE_BUCKET}}"
+            key_path_prefix: "dlq/events-tool/"
+            region: "{{REGION}}"
+            sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+    - opensearch:
+        routes: [other]
+        hosts: ["{{DOMAIN_ENDPOINT}}"]
+        aws:
+          region: "{{REGION}}"
+          sts_role_arn: "{{PIPELINE_ROLE_ARN}}"
+        index: "kiro-events-other-%{yyyy.MM}"
+        document_id: "${/doc_id}"
+        action: index

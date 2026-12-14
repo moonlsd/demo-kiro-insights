@@ -1,0 +1,95 @@
+{
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "name": "kiro-tool-error-rate",
+  "enabled": true,
+  "schedule": {
+    "period": {
+      "interval": 15,
+      "unit": "MINUTES"
+    }
+  },
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          "kiro-events-tool-*"
+        ],
+        "query": {
+          "size": 0,
+          "track_total_hits": true,
+          "query": {
+            "range": {
+              "event_time": {
+                "gte": "now-15m"
+              }
+            }
+          },
+          "aggs": {
+            "errors": {
+              "filter": {
+                "terms": {
+                  "tool_outcome": [
+                    "ERROR",
+                    "FAULT"
+                  ]
+                }
+              }
+            },
+            "by_tool": {
+              "terms": {
+                "field": "tool_name",
+                "size": 5
+              },
+              "aggs": {
+                "errors": {
+                  "filter": {
+                    "terms": {
+                      "tool_outcome": [
+                        "ERROR",
+                        "FAULT"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "query_level_trigger": {
+        "name": "Tool error rate above 10% (min 20 calls)",
+        "severity": "2",
+        "condition": {
+          "script": {
+            "source": "def total = ctx.results[0].hits.total.value; def errors = ctx.results[0].aggregations.errors.doc_count; return total >= 20 && errors / (double) total > 0.10;",
+            "lang": "painless"
+          }
+        },
+        "actions": [
+          {
+            "name": "notify-sns",
+            "destination_id": "{{CHANNEL_ID}}",
+            "subject_template": {
+              "source": "[Kiro Insights] Tool error rate high",
+              "lang": "mustache"
+            },
+            "message_template": {
+              "source": "Tool calls in the last 15 minutes: {{ctx.results.0.hits.total.value}}, errors: {{ctx.results.0.aggregations.errors.doc_count}}. Top tools: {{#ctx.results.0.aggregations.by_tool.buckets}}{{key}} ({{doc_count}} calls, {{errors.doc_count}} errors); {{/ctx.results.0.aggregations.by_tool.buckets}}",
+              "lang": "mustache"
+            },
+            "throttle_enabled": true,
+            "throttle": {
+              "value": 60,
+              "unit": "MINUTES"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "name": "kiro-daily-data-missing",
+  "enabled": true,
+  "schedule": {
+    "cron": {
+      "expression": "30 2 * * *",
+      "timezone": "UTC"
+    }
+  },
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          "kiro-daily-*"
+        ],
+        "query": {
+          "size": 0,
+          "track_total_hits": true,
+          "query": {
+            "range": {
+              "activity_date": {
+                "gte": "now-1d/d",
+                "lt": "now/d"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "query_level_trigger": {
+        "name": "No Kiro daily metrics for yesterday",
+        "severity": "1",
+        "condition": {
+          "script": {
+            "source": "ctx.results[0].hits.total.value == 0",
+            "lang": "painless"
+          }
+        },
+        "actions": [
+          {
+            "name": "notify-sns",
+            "destination_id": "{{CHANNEL_ID}}",
+            "subject_template": {
+              "source": "[Kiro Insights] Daily metrics missing",
+              "lang": "mustache"
+            },
+            "message_template": {
+              "source": "No kiro-daily documents were stored for yesterday (UTC). Kiro sends the daily export at 00:30 UTC and does not resend a failed day. Check the collector logs, the OpenSearch Ingestion pipeline and its DLQ prefix in the archive bucket.",
+              "lang": "mustache"
+            },
+            "throttle_enabled": false
+          }
+        ]
+      }
+    }
+  ]
+}

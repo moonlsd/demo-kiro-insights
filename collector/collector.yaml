@@ -1,0 +1,164 @@
+# Kiro Insights PoC - OpenTelemetry Collector (gateway)
+# Image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.166.0
+#
+# Receives both Kiro OpenTelemetry exports on OTLP/HTTP :4318:
+#   - daily metrics       -> POST /v1/metrics  (kiro.daily.*)
+#   - real-time events    -> POST /v1/logs     (kiro.chat.message, kiro.tool.call), gzip
+# Normalizes attributes and forwards to an OpenSearch Ingestion pipeline with SigV4.
+#
+# Environment variables (set by the ECS task definition):
+#   KIRO_TOKEN_METRICS  bearer token stored in the Kiro metrics secret
+#   KIRO_TOKEN_EVENTS   bearer token stored in the Kiro events secret
+#   OSIS_ENDPOINT       https://<pipeline>.<region>.osis.amazonaws.com
+#   OSIS_PIPELINE_PATH  path prefix of the pipeline source, for example /kiro-insights
+#   AWS_REGION          Region of the OpenSearch Ingestion pipeline
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  bearertokenauth/kiro:
+    scheme: Bearer
+    # Two tokens: one per Kiro export, so each can be rotated on its own.
+    tokens:
+      - ${env:KIRO_TOKEN_METRICS}
+      - ${env:KIRO_TOKEN_EVENTS}
+  sigv4auth/osis:
+    region: ${env:AWS_REGION}
+    service: osis
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        auth:
+          authenticator: bearertokenauth/kiro
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+  # Accept Kiro data only.
+  filter/kiro_only:
+    error_mode: ignore
+    metrics:
+      metric:
+        - 'resource.attributes["service.name"] != "kiro-enterprise"'
+    logs:
+      log_record:
+        - 'resource.attributes["service.name"] != "kiro-enterprise"'
+
+  # Daily metrics: kiro.user.id -> user_id, kiro.model.name -> model_name, ...
+  # Adds: metric (short name), activity_date, activity_year, breakdown_type,
+  # breakdown, profile_id, account_id and doc_id (idempotent document ID).
+  transform/daily:
+    error_mode: propagate
+    metric_statements:
+      - context: datapoint
+        statements:
+          - replace_all_patterns(datapoint.attributes, "key", "^kiro\\.", "")
+          - replace_all_patterns(datapoint.attributes, "key", "\\.", "_")
+          - set(datapoint.attributes["metric"], metric.name)
+          - replace_pattern(datapoint.attributes["metric"], "^kiro\\.daily\\.", "")
+          - set(datapoint.attributes["activity_date"], datapoint.attributes["date"]) where datapoint.attributes["date"] != nil
+          - delete_key(datapoint.attributes, "date")
+          # Fallback for records without a date attribute (for example a connection test):
+          # Kiro stamps each datapoint at 23:59:59 of the activity day, so the datapoint time gives the same day.
+          - set(datapoint.attributes["activity_date"], FormatTime(datapoint.time, "%Y-%m-%d")) where datapoint.attributes["activity_date"] == nil and datapoint.time_unix_nano > 0
+          - set(datapoint.attributes["activity_year"], Substring(datapoint.attributes["activity_date"], 0, 4)) where datapoint.attributes["activity_date"] != nil
+          - set(datapoint.attributes["activity_year"], "0000") where datapoint.attributes["activity_year"] == nil
+          - set(datapoint.attributes["profile_id"], resource.attributes["kiro.profile.id"]) where resource.attributes["kiro.profile.id"] != nil
+          - set(datapoint.attributes["account_id"], resource.attributes["kiro.account.id"]) where resource.attributes["kiro.account.id"] != nil
+          - set(datapoint.attributes["breakdown_type"], "none")
+          - set(datapoint.attributes["breakdown"], "")
+          - set(datapoint.attributes["breakdown_type"], "model") where datapoint.attributes["model_name"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["model_name"]) where datapoint.attributes["model_name"] != nil
+          - set(datapoint.attributes["breakdown_type"], "tool") where datapoint.attributes["tool_name"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["tool_name"]) where datapoint.attributes["tool_name"] != nil
+          - set(datapoint.attributes["breakdown_type"], "tool_kind") where datapoint.attributes["tool_kind"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["tool_kind"]) where datapoint.attributes["tool_kind"] != nil
+          - set(datapoint.attributes["breakdown_type"], "tool_outcome") where datapoint.attributes["tool_outcome"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["tool_outcome"]) where datapoint.attributes["tool_outcome"] != nil
+          - set(datapoint.attributes["breakdown_type"], "error_type") where datapoint.attributes["error_type"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["error_type"]) where datapoint.attributes["error_type"] != nil
+          - set(datapoint.attributes["breakdown_type"], "mcp_server") where datapoint.attributes["mcp_server"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["mcp_server"]) where datapoint.attributes["mcp_server"] != nil
+          - set(datapoint.attributes["breakdown_type"], "skill") where datapoint.attributes["skill_name"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["skill_name"]) where datapoint.attributes["skill_name"] != nil
+          - set(datapoint.attributes["breakdown_type"], "agent_mode") where datapoint.attributes["tool_agent_mode"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["tool_agent_mode"]) where datapoint.attributes["tool_agent_mode"] != nil
+          - set(datapoint.attributes["breakdown_type"], "client_version") where datapoint.attributes["client_version"] != nil
+          - set(datapoint.attributes["breakdown"], datapoint.attributes["client_version"]) where datapoint.attributes["client_version"] != nil
+          # doc_id: the breakdown is normalized (lowercase, "-" and "." -> "_") so the CSV backfill, which writes
+          # model names with underscores, produces the same ID as the OpenTelemetry export for the same datapoint.
+          - set(datapoint.attributes["doc_key"], ToLowerCase(datapoint.attributes["breakdown"]))
+          - replace_pattern(datapoint.attributes["doc_key"], "[-.]", "_")
+          - set(datapoint.attributes["doc_id"], SHA256(Concat([datapoint.attributes["activity_date"], datapoint.attributes["user_id"], datapoint.attributes["client_type"], datapoint.attributes["metric"], datapoint.attributes["breakdown_type"], datapoint.attributes["doc_key"]], "|")))
+          - delete_key(datapoint.attributes, "doc_key")
+
+  # Real-time events: same renaming, plus doc_id from the Kiro event IDs.
+  transform/events:
+    error_mode: propagate
+    log_statements:
+      - context: log
+        statements:
+          - replace_all_patterns(log.attributes, "key", "^kiro\\.", "")
+          - replace_all_patterns(log.attributes, "key", "\\.", "_")
+          - set(log.attributes["event_name"], log.event_name) where log.attributes["event_name"] == nil and log.event_name != ""
+          - set(log.attributes["profile_id"], resource.attributes["kiro.profile.id"]) where resource.attributes["kiro.profile.id"] != nil
+          - set(log.attributes["account_id"], resource.attributes["kiro.account.id"]) where resource.attributes["kiro.account.id"] != nil
+          # Explicit timestamps, independent of how the ingestion pipeline names its own time fields.
+          - set(log.attributes["event_time"], FormatTime(log.time, "%Y-%m-%dT%H:%M:%S.%LZ")) where log.time_unix_nano > 0
+          - set(log.attributes["observed_at"], FormatTime(log.observed_time, "%Y-%m-%dT%H:%M:%S.%LZ")) where log.observed_time_unix_nano > 0
+          - set(log.attributes["ingest_lag_ms"], (log.observed_time_unix_nano - log.time_unix_nano) / 1000000) where log.observed_time_unix_nano > 0 and log.time_unix_nano > 0
+          - set(log.attributes["doc_id"], log.attributes["message_id"]) where log.attributes["event_name"] == "kiro.chat.message"
+          - set(log.attributes["doc_id"], log.attributes["tool_use_id"]) where log.attributes["event_name"] == "kiro.tool.call"
+          # Records that are neither event type (for example a connection test) go to kiro-events-other-*.
+          - set(log.attributes["event_name"], "unknown") where log.attributes["event_name"] == nil
+          - set(log.attributes["doc_id"], SHA256(Concat([log.attributes["event_name"], log.attributes["event_time"], log.attributes["observed_at"]], "|"))) where log.attributes["doc_id"] == nil
+
+  batch/events:
+    send_batch_size: 500
+    timeout: 2s
+
+exporters:
+  # Daily path is synchronous: no batch processor and no sending queue.
+  # If OpenSearch Ingestion rejects the data, Kiro gets the error and retries.
+  otlp_http/osis_daily:
+    metrics_endpoint: ${env:OSIS_ENDPOINT}${env:OSIS_PIPELINE_PATH}/v1/metrics
+    auth:
+      authenticator: sigv4auth/osis
+    compression: none
+    sending_queue:
+      enabled: false
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 60s
+
+  otlp_http/osis_events:
+    logs_endpoint: ${env:OSIS_ENDPOINT}${env:OSIS_PIPELINE_PATH}/v1/logs
+    auth:
+      authenticator: sigv4auth/osis
+    compression: none
+    sending_queue:
+      enabled: true
+      queue_size: 5000
+    retry_on_failure:
+      enabled: true
+
+service:
+  extensions: [health_check, bearertokenauth/kiro, sigv4auth/osis]
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/kiro_only, transform/daily]
+      exporters: [otlp_http/osis_daily]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/kiro_only, transform/events, batch/events]
+      exporters: [otlp_http/osis_events]
+  telemetry:
+    logs:
+      level: info

@@ -1,0 +1,99 @@
+{
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "name": "kiro-users-high-utilization",
+  "enabled": true,
+  "schedule": {
+    "cron": {
+      "expression": "0 3 * * *",
+      "timezone": "UTC"
+    }
+  },
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          "kiro-daily-*"
+        ],
+        "query": {
+          "size": 0,
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "term": {
+                    "metric": "credits"
+                  }
+                },
+                {
+                  "range": {
+                    "activity_date": {
+                      "gte": "now/M"
+                    }
+                  }
+                },
+                {
+                  "range": {
+                    "usage_limit": {
+                      "gt": 0,
+                      "lt": 999999
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "aggs": {
+            "users": {
+              "terms": {
+                "field": "user_email",
+                "size": 1000
+              },
+              "aggs": {
+                "credits": {
+                  "sum": {
+                    "field": "value"
+                  }
+                },
+                "limit": {
+                  "max": {
+                    "field": "usage_limit"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "query_level_trigger": {
+        "name": "A user used 75% or more of the monthly credit limit",
+        "severity": "3",
+        "condition": {
+          "script": {
+            "source": "for (def b : ctx.results[0].aggregations.users.buckets) { if (b.limit.value > 0 && b.credits.value / b.limit.value >= 0.75) { return true; } } return false;",
+            "lang": "painless"
+          }
+        },
+        "actions": [
+          {
+            "name": "notify-sns",
+            "destination_id": "{{CHANNEL_ID}}",
+            "subject_template": {
+              "source": "[Kiro Insights] Users at or above 75% of their credit limit",
+              "lang": "mustache"
+            },
+            "message_template": {
+              "source": "Month-to-date credits vs limit per user (only users with an individual limit): {{#ctx.results.0.aggregations.users.buckets}}{{key}}: {{credits.value}} / {{limit.value}}; {{/ctx.results.0.aggregations.users.buckets}}",
+              "lang": "mustache"
+            },
+            "throttle_enabled": false
+          }
+        ]
+      }
+    }
+  ]
+}

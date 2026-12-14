@@ -1,0 +1,18 @@
+# Local test override. Merged on top of ../collector/collector.yaml:
+#   otelcol-contrib --config=file:collector/collector.yaml --config=file:local/collector-local-override.yaml
+# Writes the transformed data to local files instead of OpenSearch Ingestion,
+# so you can check the transforms without AWS.
+
+exporters:
+  file/daily:
+    path: ./local/out/daily.jsonl
+  file/events:
+    path: ./local/out/events.jsonl
+
+service:
+  extensions: [health_check, bearertokenauth/kiro]
+  pipelines:
+    metrics:
+      exporters: [file/daily]
+    logs:
+      exporters: [file/events]

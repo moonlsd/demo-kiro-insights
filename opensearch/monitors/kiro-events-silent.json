@@ -1,0 +1,65 @@
+{
+  "type": "monitor",
+  "monitor_type": "query_level_monitor",
+  "name": "kiro-events-silent",
+  "enabled": true,
+  "schedule": {
+    "period": {
+      "interval": 15,
+      "unit": "MINUTES"
+    }
+  },
+  "inputs": [
+    {
+      "search": {
+        "indices": [
+          "kiro-events-chat-*"
+        ],
+        "query": {
+          "size": 0,
+          "track_total_hits": true,
+          "query": {
+            "range": {
+              "event_time": {
+                "gte": "now-60m"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "triggers": [
+    {
+      "query_level_trigger": {
+        "name": "No Kiro LLM request events in the last 60 minutes",
+        "severity": "3",
+        "condition": {
+          "script": {
+            "source": "ctx.results[0].hits.total.value == 0",
+            "lang": "painless"
+          }
+        },
+        "actions": [
+          {
+            "name": "notify-sns",
+            "destination_id": "{{CHANNEL_ID}}",
+            "subject_template": {
+              "source": "[Kiro Insights] No real-time events for 60 minutes",
+              "lang": "mustache"
+            },
+            "message_template": {
+              "source": "No kiro.chat.message events arrived in the last 60 minutes. This is expected outside working hours; otherwise check the export and the collector.",
+              "lang": "mustache"
+            },
+            "throttle_enabled": true,
+            "throttle": {
+              "value": 360,
+              "unit": "MINUTES"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

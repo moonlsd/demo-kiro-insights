@@ -1,0 +1,109 @@
+{
+  "index_patterns": [
+    "kiro-daily-*"
+  ],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "activity_date": {
+          "type": "date",
+          "format": "yyyy-MM-dd"
+        },
+        "time": {
+          "type": "date_nanos"
+        },
+        "value": {
+          "type": "double"
+        },
+        "usage_limit": {
+          "type": "long"
+        },
+        "overage_cap": {
+          "type": "double"
+        },
+        "user_new": {
+          "type": "boolean"
+        },
+        "overage_enabled": {
+          "type": "boolean"
+        },
+        "activity_year": {
+          "type": "keyword"
+        },
+        "metric": {
+          "type": "keyword"
+        },
+        "name": {
+          "type": "keyword"
+        },
+        "kind": {
+          "type": "keyword"
+        },
+        "doc_id": {
+          "type": "keyword"
+        },
+        "user_id": {
+          "type": "keyword"
+        },
+        "user_email": {
+          "type": "keyword"
+        },
+        "client_type": {
+          "type": "keyword"
+        },
+        "subscription_tier": {
+          "type": "keyword"
+        },
+        "breakdown_type": {
+          "type": "keyword"
+        },
+        "breakdown": {
+          "type": "keyword"
+        },
+        "model_name": {
+          "type": "keyword"
+        },
+        "tool_name": {
+          "type": "keyword"
+        },
+        "tool_kind": {
+          "type": "keyword"
+        },
+        "tool_outcome": {
+          "type": "keyword"
+        },
+        "error_type": {
+          "type": "keyword"
+        },
+        "mcp_server": {
+          "type": "keyword"
+        },
+        "skill_name": {
+          "type": "keyword"
+        },
+        "tool_agent_mode": {
+          "type": "keyword"
+        },
+        "client_version": {
+          "type": "keyword"
+        },
+        "profile_id": {
+          "type": "keyword"
+        },
+        "account_id": {
+          "type": "keyword"
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Kiro daily per-user metrics (one document per OTLP datapoint)",
+    "source": "poc-kiro-insights"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "policy": {
+    "description": "Kiro events: monthly indices, delete 90 days after creation (PoC)",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [
+          {
+            "state_name": "delete",
+            "conditions": {
+              "min_index_age": "90d"
+            }
+          }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [
+          {
+            "delete": {}
+          }
+        ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      {
+        "index_patterns": [
+          "kiro-events-*"
+        ],
+        "priority": 100
+      }
+    ]
+  }
+}
