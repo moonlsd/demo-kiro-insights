@@ -69,6 +69,7 @@ kiro-daily:
         index: "kiro-daily-${/activity_year}"
         document_id: "${/doc_id}"
         action: index
+        max_retries: 16
         dlq:
           s3:
             bucket: "{{ARCHIVE_BUCKET}}"
@@ -107,6 +108,7 @@ kiro-events:
         index: "kiro-events-chat-%{yyyy.MM}"
         document_id: "${/doc_id}"
         action: index
+        max_retries: 16
         dlq:
           s3:
             bucket: "{{ARCHIVE_BUCKET}}"
@@ -122,6 +124,7 @@ kiro-events:
         index: "kiro-events-tool-%{yyyy.MM}"
         document_id: "${/doc_id}"
         action: index
+        max_retries: 16
         dlq:
           s3:
             bucket: "{{ARCHIVE_BUCKET}}"
@@ -137,3 +140,10 @@ kiro-events:
         index: "kiro-events-other-%{yyyy.MM}"
         document_id: "${/doc_id}"
         action: index
+        max_retries: 16
+        dlq:
+          s3:
+            bucket: "{{ARCHIVE_BUCKET}}"
+            key_path_prefix: "dlq/events-other/"
+            region: "{{REGION}}"
+            sts_role_arn: "{{PIPELINE_ROLE_ARN}}"

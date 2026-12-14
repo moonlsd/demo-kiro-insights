@@ -1,34 +1,67 @@
 # 8. Troubleshooting
 
-Start with `python3 scripts/kiro_poc.py verify`. Logs:
+## 8.1 Where to start
 
-- Collector: CloudWatch Logs `/kiro-insights/collector` (platform Region)
-- Ingestion pipeline: `/aws/vendedlogs/OpenSearchIngestion/kiro-insights/audit-logs`
-- Failed documents: `s3://<ArchiveBucket>/dlq/…`; raw input: `s3://<ArchiveBucket>/raw/…`
+1. `python3 scripts/kiro_poc.py verify`: end-to-end health check.
+2. `python3 scripts/kiro_poc.py diagnose`: if data is missing; it follows the data from the pipeline to OpenSearch ([reading the output](15-helper-commands.md#155-reading-diagnose)).
 
-| Symptom | Likely cause | Fix |
+| Where | Location (platform Region unless noted) |
+|---|---|
+| Collector log | CloudWatch Logs `/kiro-insights/collector` |
+| Pipeline log | `/aws/vendedlogs/OpenSearchIngestion/kiro-insights/audit-logs` |
+| CSV bridge log | `/kiro-insights/csv-bridge` (Kiro account, us-east-1) |
+| Raw input | `s3://<ArchiveBucket>/raw/` |
+| Rejected documents | `s3://<ArchiveBucket>/dlq/` |
+| Stack failures | `aws cloudformation describe-stack-events --stack-name <stack> --region <region> --query "StackEvents[?ResourceStatus=='CREATE_FAILED'].[LogicalResourceId,ResourceStatusReason]" --output table` |
+
+## 8.2 Deploy
+
+| Symptom | Cause | Fix |
 |---|---|---|
-| OpenSearch domain creation fails on the instance type (encryption or fine-grained access control not supported) | Some small instance types lack required features | Set `opensearchInstanceType` to `m7g.large.search` in `infra/cdk.json` and redeploy |
-| `validate-pipeline`: `"otlp.traces_path" is a required parameter` | OpenSearch Ingestion requires all three paths on an `otlp` source | Fixed in `pipeline/kiro-insights-pipeline.yaml` (`traces_path` added, unused) |
-| `validate-pipeline`: `"opensearch.hosts" ... does not conform to the standard regex pattern` | Before the first deploy the script validates with a placeholder domain endpoint, which must match the AWS endpoint format | Fixed in `scripts/kiro_poc.py`. The real deploy uses the domain's generated endpoint, which always matches. |
-| `Edge/Origin1/VpcOrigin` CREATE_FAILED: `You can't update an endpoint group that has endpoints in a subnet with Block Public Access enabled` | **VPC Block Public Access** is on in the platform Region. It blocks CloudFront VPC origins and the collector's outbound internet traffic. | See [VPC Block Public Access](#vpc-block-public-access) below |
-| `cdk deploy` fails on the OSIS pipeline with a configuration error | A processor option not supported by the OpenSearch Ingestion version | Run `kiro_poc.py validate-pipeline`, adjust `pipeline/kiro-insights-pipeline.yaml`, redeploy |
-| `cdk synth` prints warnings about `${env:...}` (E1029) | The collector config is passed as an environment variable and contains collector placeholders | Expected; CloudFormation passes the text through unchanged |
-| Kiro **Test connection** fails | Secret still has the placeholder; wrong protocol; KMS/secret policy | Run `sync-kiro-secrets`; choose HTTP/protobuf; check `q.amazonaws.com` statements on the key and secrets |
-| `verify`: no-token request isn't 401 | CloudFront or ALB rule not deployed yet | Wait for CloudFront to finish deploying; check the ALB listener rule |
-| `verify`: request **with** token returns 401 | Edge key value store not filled, or tokens changed without a sync | `python3 scripts/kiro_poc.py sync-kiro-secrets` (updates the Kiro secrets and the edge digests) |
-| `verify`: request with token returns 502/503/504 | Collector tasks not healthy | ECS service events; collector log; image pull from ghcr.io needs the task's public IP |
-| CSV files arrive, no new daily documents | Bridge error | Logs `/kiro-insights/csv-bridge` in the Kiro account; run `csv-backfill --date <day>` after fixing |
-| Bridge log: `collector rejected request: HTTP 401` | Kiro metrics secret still has the placeholder | `sync-kiro-secrets` |
-| No CSV files in the bucket | CSV export not published, wrong destination, or bucket policy | Destination must be `s3://<bucket>/kiro/`; the bucket policy allows `q.amazonaws.com` only for this account and Region |
-| Collector log: `403` / `AccessDenied` from OSIS | Task role lacks `osis:Ingest`, or wrong Region | Check the task role policy and `AWS_REGION` |
-| Pipeline log: `403` from OpenSearch / `no permissions` | Pipeline role not mapped in fine-grained access control | Re-run `kiro_poc.py bootstrap` (maps the role to `kiro_ingest`) |
-| Documents in `dlq/` | Mapping conflict (for example a text value in a numeric field) | Read the DLQ object; fix the index template; replay from `raw/` |
-| Dashboards show "No results" | Time range or time zone; index pattern fields not loaded | Widen the range; Dashboards Management → Index patterns → refresh fields |
-| Daily data missing for a day | Kiro export failed 3 times, or the pipeline was stopped at 00:30 UTC | Can't be resent by Kiro. Optional: keep the CSV export on and load that day from S3. |
+| `validate-pipeline`: `"otlp.traces_path" is a required parameter` | OpenSearch Ingestion requires all three paths on an `otlp` source | Fixed: `traces_path` is in the pipeline YAML (unused) |
+| `validate-pipeline`: `"opensearch.hosts" ... does not conform to the standard regex pattern` | The pre-deploy placeholder endpoint didn't match the AWS format | Fixed in `kiro_poc.py`. The real deploy uses the generated endpoint. |
+| `cdk deploy` fails on the pipeline with a configuration error | A processor option not supported by OpenSearch Ingestion | `validate-pipeline`, adjust `pipeline/kiro-insights-pipeline.yaml`, redeploy |
+| `Edge/Origin1/VpcOrigin` CREATE_FAILED: `You can't update an endpoint group that has endpoints in a subnet with Block Public Access enabled` | VPC Block Public Access is on in the platform Region | [VPC Block Public Access](#vpc-block-public-access) below. `deploy.sh` now stops before deploying in this case. |
+| OpenSearch domain creation fails on the instance type | Some small instance types lack required features | `opensearchInstanceType: m7g.large.search` in `infra/cdk.json` |
+| `cdk synth` warns about `${env:...}` (E1029) | The collector config is passed as an environment variable | Expected. CloudFormation passes the text through unchanged. |
+| Redeploy fails: secret already exists or is scheduled for deletion | Secrets Manager recovery window after a rollback or destroy | Force-delete (commands in [VPC Block Public Access](#vpc-block-public-access), step 2), or run `./scripts/destroy.sh` |
+| Pipeline log right after deploy: `Failed to initialize OpenSearch sink ... no permissions for [cluster:monitor/state]` | The pipeline starts before `bootstrap` maps its role | Expected for a few minutes. The sinks retry until the mapping exists. |
+
+## 8.3 Data doesn't reach OpenSearch
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Every request returns CloudFront 503, header `x-cache: FunctionExecutionError from cloudfront` | The edge function used JavaScript the CloudFront Functions 2.0 runtime doesn't support (`for...of`) | Fixed in `edge/edge-auth.js`; `local/test-edge-auth.cjs` now checks the syntax. Redeploy `KiroInsights-Platform`. To isolate, set `edgeTokenCheck: false` and redeploy. |
+| `verify`: no-token request isn't 401 | CloudFront still deploying, or the ALB rule is missing | Wait for CloudFront; check the ALB listener rule |
+| `verify`: request **with** token returns 401 | Edge key value store not filled, or tokens changed without a sync | `kiro_poc.py sync-kiro-secrets` |
+| `verify`: request with token returns 502/503/504 (no `FunctionExecutionError`) | Collector tasks not healthy | ECS service events and the collector log. Pulling the image from ghcr.io needs the task's public IP and, under VPC BPA, the exclusion. |
+| Collector log: `403` / `AccessDenied` from OSIS | Task role lacks `osis:Ingest`, or wrong Region | Task role policy; `AWS_REGION` in the task definition |
+| Simulations return 200, `raw/` has objects, DLQ empty, all `kiro-*` indices at 0. Pipeline log: `Bulk Operation Failed ... no permissions for [indices:data/write/bulk]` | The `kiro_ingest` role had only `cluster_all`, which covers `cluster:*` actions. OpenSearch checks `_bulk` as the cluster-level action `indices:data/write/bulk`. | Fixed in `bootstrap` (adds `cluster_composite_ops` and `indices:data/write/bulk*`). Run `bootstrap`. `diagnose` section 3 shows the permissions. |
+| After that fix, one index type (for example daily) stays at 0. `diagnose`: `<sub-pipeline>.opensearch.recordsIn` unchanged, `BlockingBuffer` growing, the last bulk error is old with a high retry number | That sink is waiting in an exponential retry backoff on the batch that failed earlier; everything behind it waits | `cd infra && npx cdk deploy KiroInsights-Platform` (applies `max_retries: 16` and replaces the pipeline workers), or `kiro_poc.py restart-pipeline`. Then re-send the data. With `max_retries`, a failing batch now goes to the DLQ instead of blocking. |
+| Documents in `dlq/` | OpenSearch rejected them, for example a mapping conflict | `diagnose` prints the first DLQ record and its error. Fix the template, then replay from `raw/`. |
+| `kiro-events-other-*` has 0 documents | Normal | Only records that are neither chat nor tool events (for example Kiro's Test connection) go there |
+| Pipeline log: `Unauthenticated request: Missing Authentication Token` (401) | Unsigned requests to the public pipeline endpoint, probably internet scanners | Harmless. Production attaches the pipeline to a VPC. |
+| Daily data missing for a day | Kiro's OTel export failed 3 times, or the pipeline was stopped at 00:30 UTC | The CSV report fills it: `kiro_poc.py csv-backfill --date <day>` |
+
+## 8.4 Dashboards
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Widgets show `Could not locate that index-pattern-field (id: …)` | Imported index patterns have no field list | `kiro_poc.py refresh-index-patterns` (also run by `bootstrap`), or Dashboards Management → Index patterns → Refresh field list. Then hard-reload. |
+| Same error on one dashboard only, after the refresh | The browser still has the old index pattern in memory | Hard-reload (Cmd+Shift+R) or open in a new tab |
+| `Saved field "user_id" is invalid for use with the "Unique Count" aggregation` (or `"model_name"` with `"Terms"`) | The index was created with dynamic mappings (`text` fields) instead of the template. On the first deploy, the pipeline created the monthly events indices before `bootstrap` applied the templates. Signs: index yellow on a one-node domain, many `.keyword` fields. | `bootstrap` now applies templates first and warns about such indices (so does `verify`). Fix: `kiro_poc.py recreate-indices <index> …` (deletes their documents), then re-send the data. |
+| "No results" | Time range, or the simulated days are outside it | Use "Last 30 days"; Live activity shows only the last hour |
 | Viewer sees no dashboards | Not in the Global tenant | Switch tenant to Global |
-| Real-time events stop | Kiro pauses a profile for ~5 minutes after 5 configuration failures (4xx) | Fix the cause (token, path); events resume automatically |
-| Redeploy fails: secret already exists / scheduled for deletion | Secrets Manager recovery window | `aws secretsmanager delete-secret --force-delete-without-recovery --secret-id <name>` |
+
+## 8.5 Kiro connection and CSV backfill
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Kiro **Test connection** fails | Secret still has the placeholder; wrong protocol; KMS or secret policy | `sync-kiro-secrets`; HTTP/protobuf; check the `q.amazonaws.com` statements on the key and secrets |
+| Real-time events stop | Kiro pauses a profile for about 5 minutes after 5 configuration failures (4xx) | Fix the cause (token, path); events resume by themselves |
+| No CSV files in the bucket | CSV export not published, wrong destination, or bucket policy | Destination `s3://<bucket>/kiro/`; the policy allows `q.amazonaws.com` for this account and Region only |
+| CSV files arrive, no new daily documents | Bridge error | Bridge log; after fixing, `csv-backfill --date <day>` |
+| Bridge log: `collector rejected request: HTTP 401` | Kiro metrics secret still has the placeholder | `sync-kiro-secrets` |
 
 ## VPC Block Public Access
 
@@ -67,12 +100,19 @@ aws ec2 describe-vpc-block-public-access-options --region ap-southeast-1
 # Collector logs, last 30 minutes
 aws logs tail /kiro-insights/collector --since 30m --region ap-southeast-1
 
-# Pipeline status
+# Pipeline status, and its log
 aws osis get-pipeline --pipeline-name kiro-insights --region ap-southeast-1 --query Pipeline.Status
+aws logs tail /aws/vendedlogs/OpenSearchIngestion/kiro-insights/audit-logs --since 30m --region ap-southeast-1
+
+# Collector target health behind the ALB
+aws elbv2 describe-target-health --region ap-southeast-1 --target-group-arn \
+  "$(aws elbv2 describe-target-groups --region ap-southeast-1 --query "TargetGroups[?Port==\`4318\`].TargetGroupArn" --output text)"
 
 # Restart the collector (for example after rotating tokens)
 aws ecs update-service --cluster <ClusterName> --service <ServiceName> --force-new-deployment --region ap-southeast-1
 ```
+
+All helper commands: [15-helper-commands.md](15-helper-commands.md).
 
 ## Rotating the bearer tokens
 

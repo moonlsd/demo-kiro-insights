@@ -35,7 +35,7 @@ Edit `infra/cdk.json` → `context.kiroInsights`:
 ## 6.3 Deploy
 
 ```bash
-cd poc-kiro-insights
+cd <repository-root>                      # the directory with scripts/ and infra/
 export AWS_PROFILE=<profile-for-the-kiro-account>
 aws sts get-caller-identity               # confirm the account
 
@@ -47,16 +47,18 @@ python3 scripts/kiro_poc.py validate-pipeline
 
 `deploy.sh` does the following:
 
-1. Preflight: reads the VPC BPA mode of the platform Region and stops if BPA is on while `vpcBpaExclusion` is `false`. Otherwise the deploy would fail 20 minutes in, at the CloudFront VPC origin.
-1. `npm ci` and `cdk bootstrap` in both Regions (with `--bootstrap`).
-2. `cdk deploy --all`:
+1. Preflight: checks the tools, asks you to confirm the account, and reads the VPC BPA mode of the platform Region. It stops if BPA is on while `vpcBpaExclusion` is `false`; otherwise the deploy would fail 20 minutes in, at the CloudFront VPC origin.
+2. `npm ci` and `cdk bootstrap` in both Regions (with `--bootstrap`).
+3. `cdk deploy --all`. CDK asks you to approve IAM and security-group changes for each stack.
    - **KiroInsights-KiroSide** (us-east-1): KMS key, secrets `kiro-insights/otel-metrics` and `kiro-insights/otel-events` (placeholder values), CSV report bucket, CSV bridge Lambda.
    - **KiroInsights-Platform** (ap-southeast-1): VPC, VPC BPA exclusion (when `vpcBpaExclusion` is on), S3 archive, secrets, OpenSearch domain, OpenSearch Ingestion pipeline, ECS collector, internal ALB, CloudFront with the edge token check, SNS.
-3. `kiro_poc.py bootstrap`: OpenSearch roles and users, index templates, ISM policies, current indices, SNS channel, 4 monitors, 5 dashboards, Dashboards time zone UTC.
-4. `kiro_poc.py sync-kiro-secrets`: writes the CloudFront URL and the two bearer tokens into the Kiro secrets in us-east-1, and the tokens' SHA-256 digests into the CloudFront key value store.
-5. `kiro_poc.py kiro-console`: prints the values for the Kiro console.
+4. `kiro_poc.py bootstrap`: index templates, ISM policies and current indices **first**, then the pipeline role mapping (`kiro_ingest`, including the bulk permission), read-only user, SNS channel, 4 monitors, 5 dashboards, index-pattern field lists, Dashboards time zone UTC. It warns if an index was created without the templates.
+5. `kiro_poc.py sync-kiro-secrets`: writes the CloudFront URL and the two bearer tokens into the Kiro secrets in us-east-1, and the tokens' SHA-256 digests into the CloudFront key value store.
+6. `kiro_poc.py kiro-console`: prints the values for the Kiro console.
 
-Each step can be re-run on its own; all of them are idempotent.
+Steps 4–6 can be re-run on their own and are idempotent. All helper commands: [15-helper-commands.md](15-helper-commands.md).
+
+Right after the deploy, the pipeline log shows `Failed to initialize OpenSearch sink ... cluster:monitor/state` warnings for a few minutes, until `bootstrap` maps the pipeline role. That is expected.
 
 ## 6.4 Smoke test with synthetic data
 
@@ -67,7 +69,16 @@ python3 scripts/kiro_poc.py simulate csv --days 1 --users 25          # CSV back
 python3 scripts/kiro_poc.py verify
 ```
 
-Expected `verify` result: 401 without token, 200 with token, 404 for `GET /`, pipeline ACTIVE, tasks running, no DLQ objects, documents in `kiro-daily-*`, `kiro-events-chat-*`, `kiro-events-tool-*`, and CSV reports listed in the CSV bucket.
+Expected `verify` result:
+
+| Check | Expected |
+|---|---|
+| Endpoint | 401 without token, 200 with token, 403 or 404 for `GET /` |
+| Pipeline and collector | pipeline `ACTIVE`, 1/1 tasks running, 0 DLQ objects |
+| Data | documents in `kiro-daily-*`, `kiro-events-chat-*` and `kiro-events-tool-*`; days with data = 14 (15 with the CSV day); no mapping warning; CSV reports listed |
+| `kiro-events-other-*` | **0 is normal.** It only receives records that are neither chat nor tool events, such as Kiro's Test connection record. |
+
+Documents appear within about a minute of a simulation. If `verify` shows 0 or too few documents, run `python3 scripts/kiro_poc.py diagnose` and see [08-troubleshooting.md](08-troubleshooting.md#83-data-doesnt-reach-opensearch).
 
 Open Dashboards (`DashboardsUrl` output). Sign in as `admin`; the password is in Secrets Manager, secret `kiro-insights/opensearch-admin` in the platform Region:
 
@@ -77,6 +88,16 @@ aws secretsmanager get-secret-value --region ap-southeast-1 --secret-id kiro-ins
 ```
 
 Choose the **Global** tenant if asked. Open **Dashboards → Kiro - Executive summary**.
+
+| Dashboard | Time range | Should show |
+|---|---|---|
+| Kiro - Executive summary | Last 30 days | Active users (up to 25), credits, messages, daily active users by client type, model mix |
+| Kiro - Users and utilization | Last 30 days (the default "this month" may not cover all simulated days) | Users with credits, limit and active days; users with overage |
+| Kiro - Models, tools and MCP | Last 30 days | Messages and credits by model; tools; MCP servers `jira` and `github`; agent modes |
+| Kiro - Live activity | Last hour (default), refreshes every 30 s | Requests per minute, latency percentiles, tool outcomes. Run `simulate events` again if the last run is over an hour old. |
+| Kiro - Data quality | Last 30 days | Days with data, documents per day, tool-call delay |
+
+If widgets show errors after a fix, hard-reload the page (Cmd+Shift+R or Ctrl+Shift+R). Dashboards keeps index patterns in memory for the page session.
 
 ## 6.5 Connect Kiro
 
@@ -92,7 +113,6 @@ In the Kiro console (us-east-1): **Controls → your policy → Edit → Rules a
 | OpenTelemetry real-time events | Connection | Turn on |
 | | Event export credentials | `EventsSecretArn` output |
 | | Private connectivity | Public internet |
-
 | CSV report | CSV report settings | Turn on |
 | | CSV destination | `CsvDestinationUri` output, `s3://<bucket>/kiro/` |
 
@@ -100,7 +120,7 @@ For each OpenTelemetry tab: **Save to draft → Test connection → Publish**. F
 
 What to expect:
 
-- **Test connection** sends one record. It lands in `kiro-events-other-*` or `kiro-daily-*` depending on its shape.
+- **Test connection** sends one record. The events test should land in `kiro-events-other-*`; the metrics test may add a document to `kiro-daily-*`.
 - **Real-time events** start with the next user activity after publishing.
 - **Daily metrics** arrive at the next 00:30 UTC (07:30 in Hanoi) for the previous day.
 - **CSV report** arrives at 02:00 UTC (09:00 in Hanoi). The bridge replays it within seconds and overwrites the same documents with the same values.
@@ -110,7 +130,7 @@ What to expect:
 
 The largest items are the OpenSearch Ingestion pipeline (1 OCU minimum, billed per hour) and the OpenSearch domain (1 × t3.medium.search). Fargate (0.5 vCPU ARM), the ALB, a public IPv4 address, CloudFront, Secrets Manager and KMS add a small amount. I have not checked current ap-southeast-1 prices; expect a total in the low hundreds of USD per month, dominated by the pipeline.
 
-To save money between demos, stop the pipeline (`aws osis stop-pipeline --pipeline-name kiro-insights --region ap-southeast-1`). While it is stopped, Kiro deliveries fail, and a daily export that fails all 3 attempts is lost.
+To save money between demos, stop the pipeline (`aws osis stop-pipeline --pipeline-name kiro-insights --region ap-southeast-1`, later `start-pipeline`). While it is stopped, Kiro deliveries fail. A daily export that fails all 3 attempts is lost from OTel, but the CSV report still fills that day once the pipeline runs again (`kiro_poc.py csv-backfill --date <day>`).
 
 ## 6.7 Tear down
 

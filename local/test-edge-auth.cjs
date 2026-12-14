@@ -5,8 +5,23 @@ const path = require('path');
 const crypto = require('crypto');
 const assert = require('assert');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'edge', 'edge-auth.js'), 'utf8')
-  .replace("import cf from 'cloudfront';", '');
+const raw = fs.readFileSync(path.join(__dirname, '..', 'edge', 'edge-auth.js'), 'utf8');
+
+// Node accepts syntax that the CloudFront Functions JS 2.0 runtime rejects at run time
+// (FunctionExecutionError, HTTP 503). Fail on the known cases before running the logic tests.
+const code = raw.replace(/\/\/.*$/gm, '');
+const unsupported = [
+  [/\bfor\s*\([^)]*\bof\b/, 'for...of'],
+  [/\bclass\s+\w/, 'class declarations'],
+  [/\bfunction\s*\*/, 'generators'],
+  [/\.(map|forEach|filter|reduce|some|every|find)\s*\(\s*async\b/, 'async callbacks'],
+];
+for (const [re, name] of unsupported) {
+  assert(!re.test(code), `edge-auth.js uses ${name}, which CloudFront Functions JS 2.0 does not support`);
+}
+console.log('ok  no unsupported syntax for cloudfront-js-2.0');
+
+const src = raw.replace("import cf from 'cloudfront';", '');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const store = { 'token-metrics': sha('metrics-token'), 'token-events': sha('events-token') };
 const cf = { kvs: () => ({ get: async (k) => { if (!(k in store)) throw new Error('KeyNotFound'); return store[k]; } }) };

@@ -10,14 +10,14 @@
 | `metric`, `activity_date`, `activity_year`, `breakdown_type`, `breakdown`, `profile_id`, `account_id` | Collector `transform/daily` | same |
 | `event_time`, `observed_at`, `ingest_lag_ms` | Collector `transform/events` | same |
 | `doc_id` (idempotent `_id`) | Collector | same |
+| SigV4 signing to OpenSearch Ingestion | Collector `sigv4auth` | same |
 | Edge token check | CloudFront Function | `edge/edge-auth.js` |
 | CSV report → same OTLP datapoints | Lambda `kiro-insights-csv-bridge` | `csv-bridge/handler.py` |
-| SigV4 signing to OpenSearch Ingestion | Collector `sigv4auth` | same |
 | Raw archive to S3 | Ingestion `kiro-entry` | `pipeline/kiro-insights-pipeline.yaml` |
 | Move attributes to the top level, drop the OTLP envelope | Ingestion `flatten`, `delete_entries` | same |
 | Parse `tool_calls` JSON | Ingestion `parse_json` | same |
-| Route chat / tool / other, write with `_id = doc_id`, DLQ | Ingestion sinks | same |
-| Mappings (`dynamic: false`), replicas | Index templates | `opensearch/index-templates/*.json` |
+| Route chat / tool / other, write with `_id = doc_id`; up to 16 retries, then DLQ | Ingestion sinks | same |
+| Mappings (`dynamic: false`), replicas. Applied by `bootstrap` before the pipeline may write, so every index gets them. | Index templates | `opensearch/index-templates/*.json` |
 | Retention | ISM | `opensearch/ism/*.json` |
 
 ## 5.2 Example: one daily datapoint
@@ -31,7 +31,7 @@ attributes: kiro.user.id=…, kiro.client.type=KIRO_IDE, date=2026-11-23, kiro.u
 resource:   service.name=kiro-enterprise, kiro.profile.id=…, kiro.account.id=…
 ```
 
-Stored document in `kiro-daily-2026`. The attribute part was verified with the local collector test. The envelope fields (`name`, `kind`, `value`, `time`) and the effect of `flatten` come from reading the Data Prepper source for the `otlp` source's default `otel` output format; check them on the first deployment with Discover or `scripts/kiro_poc.py verify`.
+Stored document in `kiro-daily-2026`. Verified on the deployed PoC: inside the pipeline, the attributes arrive nested under `attributes` (as `kiro_poc.py diagnose` section 2a shows), `flatten` moves them to the top level, and the index name and `_id` resolve from `activity_year` and `doc_id`.
 
 ```json
 {

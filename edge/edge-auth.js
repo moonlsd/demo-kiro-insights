@@ -7,6 +7,9 @@
 //   token-metrics  sha256(<token in kiro-insights/otel-metrics>)
 //   token-events   sha256(<token in kiro-insights/otel-events>)
 // scripts/kiro_poc.py sync-kiro-secrets writes these keys.
+//
+// Runtime limits (CloudFront Functions JS 2.0): no for...of, no async closures or async callbacks.
+// Use plain for loops and await only directly inside handler().
 import cf from 'cloudfront';
 
 const crypto = require('crypto');
@@ -28,13 +31,15 @@ async function handler(event) {
     return reject(401, 'Unauthorized');
   }
   const digest = crypto.createHash('sha256').update(header.value.substring(7)).digest('hex');
-  for (const key of KEYS) {
+  for (let i = 0; i < KEYS.length; i++) {
+    let stored = null;
     try {
-      if ((await kvs.get(key)) === digest) {
-        return request;
-      }
+      stored = await kvs.get(KEYS[i]);
     } catch (e) {
-      // key not present: try the next one
+      stored = null; // key not present: try the next one
+    }
+    if (stored === digest) {
+      return request;
     }
   }
   return reject(401, 'Unauthorized');
