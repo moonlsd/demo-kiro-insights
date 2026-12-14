@@ -11,6 +11,7 @@ Start with `python3 scripts/kiro_poc.py verify`. Logs:
 | OpenSearch domain creation fails on the instance type (encryption or fine-grained access control not supported) | Some small instance types lack required features | Set `opensearchInstanceType` to `m7g.large.search` in `infra/cdk.json` and redeploy |
 | `validate-pipeline`: `"otlp.traces_path" is a required parameter` | OpenSearch Ingestion requires all three paths on an `otlp` source | Fixed in `pipeline/kiro-insights-pipeline.yaml` (`traces_path` added, unused) |
 | `validate-pipeline`: `"opensearch.hosts" ... does not conform to the standard regex pattern` | Before the first deploy the script validates with a placeholder domain endpoint, which must match the AWS endpoint format | Fixed in `scripts/kiro_poc.py`. The real deploy uses the domain's generated endpoint, which always matches. |
+| `Edge/Origin1/VpcOrigin` CREATE_FAILED: `You can't update an endpoint group that has endpoints in a subnet with Block Public Access enabled` | **VPC Block Public Access** is on in the platform Region. It blocks CloudFront VPC origins and the collector's outbound internet traffic. | See [VPC Block Public Access](#vpc-block-public-access) below |
 | `cdk deploy` fails on the OSIS pipeline with a configuration error | A processor option not supported by the OpenSearch Ingestion version | Run `kiro_poc.py validate-pipeline`, adjust `pipeline/kiro-insights-pipeline.yaml`, redeploy |
 | `cdk synth` prints warnings about `${env:...}` (E1029) | The collector config is passed as an environment variable and contains collector placeholders | Expected; CloudFormation passes the text through unchanged |
 | Kiro **Test connection** fails | Secret still has the placeholder; wrong protocol; KMS/secret policy | Run `sync-kiro-secrets`; choose HTTP/protobuf; check `q.amazonaws.com` statements on the key and secrets |
@@ -28,6 +29,37 @@ Start with `python3 scripts/kiro_poc.py verify`. Logs:
 | Viewer sees no dashboards | Not in the Global tenant | Switch tenant to Global |
 | Real-time events stop | Kiro pauses a profile for ~5 minutes after 5 configuration failures (4xx) | Fix the cause (token, path); events resume automatically |
 | Redeploy fails: secret already exists / scheduled for deletion | Secrets Manager recovery window | `aws secretsmanager delete-secret --force-delete-without-recovery --secret-id <name>` |
+
+## VPC Block Public Access
+
+Check the setting in the platform Region:
+
+```bash
+aws ec2 describe-vpc-block-public-access-options --region ap-southeast-1
+```
+
+| Field | Meaning |
+|---|---|
+| `InternetGatewayBlockMode` | `off`: not the cause. `block-bidirectional` or `block-ingress`: the deploy fails at the VPC origin. |
+| `ExclusionsAllowed` | `allowed`: the PoC can exclude its own VPC. `not-allowed`: exclusions are blocked, usually by an AWS Organizations declarative policy. |
+| `ManagedBy` | `account` or `declarative-policy`. With a declarative policy, only the organization's administrators can change it. |
+
+**If exclusions are allowed** (the case for the PoC account: `block-ingress`, `ManagedBy: account`, `ExclusionsAllowed: allowed`): get approval from whoever owns the account's network security, then set `"vpcBpaExclusion": true` in `infra/cdk.json`. This is already set in this repository. The stack creates an `allow-bidirectional` exclusion for the PoC VPC only; the account-wide setting stays as it is. The exclusion is deleted with the stack. Design details: [11-ingress-security.md](11-ingress-security.md#113-vpc-block-public-access).
+
+**If exclusions are not allowed:** ask the organization administrators for an exclusion for the PoC VPC, or deploy into an account or Region where VPC BPA is off.
+
+**Before redeploying after the failure:**
+
+1. Wait for `KiroInsights-Platform` to reach `ROLLBACK_COMPLETE`, then delete it:
+   `aws cloudformation delete-stack --stack-name KiroInsights-Platform --region ap-southeast-1`
+2. Force-delete the platform secrets that the rollback scheduled for deletion, so their names can be reused:
+   ```bash
+   for s in $(aws secretsmanager list-secrets --region ap-southeast-1 --include-planned-deletion \
+       --filters Key=name,Values=kiro-insights/ --query 'SecretList[?DeletedDate!=null].ARN' --output text); do
+     aws secretsmanager delete-secret --region ap-southeast-1 --secret-id "$s" --force-delete-without-recovery
+   done
+   ```
+3. Run `./scripts/deploy.sh` (no `--bootstrap` needed).
 
 ## Useful commands
 

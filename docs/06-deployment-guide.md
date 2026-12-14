@@ -11,6 +11,7 @@ Time: about 45–60 minutes, most of it waiting for the OpenSearch domain (15–
 | Kiro admin | Someone who can edit and publish a Kiro **Controls** policy. |
 | Tools | AWS CLI v2, Node.js 20+ and npm, Python 3.10+. Docker is **not** needed. |
 | Regions | Kiro side: `us-east-1`. Platform: `ap-southeast-1` (change in `infra/cdk.json`). |
+| VPC Block Public Access (BPA) | Check the platform Region: `aws ec2 describe-vpc-block-public-access-options --region ap-southeast-1`. If `InternetGatewayBlockMode` is `block-ingress` or `block-bidirectional`, the PoC needs `vpcBpaExclusion: true` and `ExclusionsAllowed: allowed`. Get approval from the account's network-security owner first ([11-ingress-security.md](11-ingress-security.md#113-vpc-block-public-access)). |
 
 ## 6.2 Configure
 
@@ -22,6 +23,7 @@ Edit `infra/cdk.json` → `context.kiroInsights`:
 | `kiroRegion` | `us-east-1` | Your Kiro profile is in eu-central-1 |
 | `edgeTokenCheck` | `true` | Keep on. Rejects requests without a valid token at CloudFront. |
 | `csvBackfill` | `true` | Keep on. Deploys the CSV bucket and the backfill Lambda ([12-csv-backfill.md](12-csv-backfill.md)). |
+| `vpcBpaExclusion` | `true` | Creates an `allow-bidirectional` VPC BPA exclusion for the PoC VPC only. Set because the PoC account has `block-ingress` in ap-southeast-1. Set `false` in an account where BPA is `off` ([11-ingress-security.md](11-ingress-security.md#113-vpc-block-public-access)). |
 | `platformRegion` | `ap-southeast-1` | You want OpenSearch elsewhere |
 | `allowedCidrs` | `[]` | Restrict Dashboards to office/VPN IPs, e.g. `["203.0.113.0/24"]`. Login is required either way. |
 | `alertEmail` | `""` | You want alert e-mails ([14-alerting-email.md](14-alerting-email.md)) |
@@ -45,10 +47,11 @@ python3 scripts/kiro_poc.py validate-pipeline
 
 `deploy.sh` does the following:
 
+1. Preflight: reads the VPC BPA mode of the platform Region and stops if BPA is on while `vpcBpaExclusion` is `false`. Otherwise the deploy would fail 20 minutes in, at the CloudFront VPC origin.
 1. `npm ci` and `cdk bootstrap` in both Regions (with `--bootstrap`).
 2. `cdk deploy --all`:
    - **KiroInsights-KiroSide** (us-east-1): KMS key, secrets `kiro-insights/otel-metrics` and `kiro-insights/otel-events` (placeholder values), CSV report bucket, CSV bridge Lambda.
-   - **KiroInsights-Platform** (ap-southeast-1): VPC, S3 archive, secrets, OpenSearch domain, OpenSearch Ingestion pipeline, ECS collector, internal ALB, CloudFront with the edge token check, SNS.
+   - **KiroInsights-Platform** (ap-southeast-1): VPC, VPC BPA exclusion (when `vpcBpaExclusion` is on), S3 archive, secrets, OpenSearch domain, OpenSearch Ingestion pipeline, ECS collector, internal ALB, CloudFront with the edge token check, SNS.
 3. `kiro_poc.py bootstrap`: OpenSearch roles and users, index templates, ISM policies, current indices, SNS channel, 4 monitors, 5 dashboards, Dashboards time zone UTC.
 4. `kiro_poc.py sync-kiro-secrets`: writes the CloudFront URL and the two bearer tokens into the Kiro secrets in us-east-1, and the tokens' SHA-256 digests into the CloudFront key value store.
 5. `kiro_poc.py kiro-console`: prints the values for the Kiro console.
@@ -128,7 +131,7 @@ To save money between demos, stop the pipeline (`aws osis stop-pipeline --pipeli
 
 | Removed by | Resources |
 |---|---|
-| `cdk destroy KiroInsights-Platform` | VPC and subnets, internal ALB, ECS cluster/service/task definition, CloudFront distribution, VPC origin, CloudFront Function and key value store, OpenSearch Ingestion pipeline, OpenSearch domain and all its data, S3 archive bucket and its objects, secrets (admin, viewer, collector tokens), SNS topic and its e-mail subscriptions, IAM roles, collector and pipeline log groups |
+| `cdk destroy KiroInsights-Platform` | VPC and subnets, the VPC BPA exclusion (the account-level BPA setting is untouched and stays `block-ingress`), internal ALB, ECS cluster/service/task definition, CloudFront distribution, VPC origin, CloudFront Function and key value store, OpenSearch Ingestion pipeline, OpenSearch domain and all its data, S3 archive bucket and its objects, secrets (admin, viewer, collector tokens), SNS topic and its e-mail subscriptions, IAM roles, collector and pipeline log groups |
 | `cdk destroy KiroInsights-KiroSide` | Kiro export secrets, CSV report bucket and its objects, CSV bridge Lambda and its log group. The KMS key is scheduled for deletion. |
 | `destroy.sh` cleanup | Log groups that Lambda created on its own for the CDK helper functions (`/aws/lambda/KiroInsights-*`); any `kiro-insights/*` secret still scheduled for deletion (force-deleted, so the names can be reused at once) |
 

@@ -14,5 +14,6 @@
 | Alerts | SNS e-mail | SNS → chat/incident tool; pipeline and ECS alarms in CloudWatch |
 | IaC | One CDK app, scripts for OpenSearch config | Pipeline (CI/CD), saved objects and monitors in Git, environment promotion |
 | Gap fill | CSV report + bridge Lambda | Same, plus an alarm on bridge errors and a DLQ for the S3 trigger |
+| VPC Block Public Access | `allow-bidirectional` exclusion for the PoC VPC | No exclusion: PrivateLink for inbound, private subnets with a NAT gateway or VPC interface endpoints for outbound ([11-ingress-security.md](11-ingress-security.md#production-no-exclusion-needed)) |
 | Identity masking, IdP enrichment | Out of scope | Customer responsibility ([05-transformer.md](05-transformer.md#55-user-identity-what-is-in-scope)) |
 | Idle licences | Not covered | Add CUR or the Kiro subscription CSV |

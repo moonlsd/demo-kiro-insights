@@ -10,6 +10,11 @@ export interface KiroInsightsConfig {
   readonly edgeTokenCheck: boolean;
   /** Deploy the S3 bucket for Kiro's CSV report and the CSV backfill Lambda (Kiro account). */
   readonly csvBackfill: boolean;
+  /**
+   * Create a VPC Block Public Access exclusion (allow-bidirectional) for the PoC VPC only. Needed when VPC BPA
+   * is turned on in the platform Region: it blocks CloudFront VPC origins and the collector's outbound traffic.
+   */
+  readonly vpcBpaExclusion: boolean;
   /** Region of the Kiro profile. The Kiro-side KMS key and secrets must live here. */
   readonly kiroRegion: string;
   /** Region for the collector, ingestion pipeline, OpenSearch domain and archive. */
@@ -41,7 +46,7 @@ export function loadConfig(app: App): KiroInsightsConfig {
   if (typeof merged.allowedCidrs === 'string') {
     merged.allowedCidrs = (merged.allowedCidrs as string).split(',').map((s) => s.trim()).filter(Boolean);
   }
-  for (const k of ['edgeTokenCheck', 'csvBackfill']) {
+  for (const k of ['edgeTokenCheck', 'csvBackfill', 'vpcBpaExclusion']) {
     merged[k] = merged[k] === true || merged[k] === 'true';
   }
   for (const k of ['opensearchDataNodes', 'opensearchVolumeGb', 'collectorDesiredCount', 'osiMinUnits', 'osiMaxUnits', 'archiveRetentionDays']) {

@@ -16,6 +16,16 @@ import json; c=json.load(open('infra/cdk.json'))['context']['kiroInsights']
 print(c['kiroRegion'], c['platformRegion'])")
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 echo "Account $ACCOUNT | Kiro Region $KIRO_REGION | platform Region $PLATFORM_REGION"
+# Preflight: VPC Block Public Access in the platform Region blocks CloudFront VPC origins and the collector's egress.
+BPA_MODE="$(aws ec2 describe-vpc-block-public-access-options --region "$PLATFORM_REGION" \
+  --query VpcBlockPublicAccessOptions.InternetGatewayBlockMode --output text 2>/dev/null || echo unknown)"
+BPA_EXCL="$(python3 -c "import json; print(json.load(open('infra/cdk.json'))['context']['kiroInsights'].get('vpcBpaExclusion', False))")"
+echo "VPC Block Public Access in $PLATFORM_REGION: $BPA_MODE   (vpcBpaExclusion=$BPA_EXCL)"
+if [[ "$BPA_MODE" == block-* && "$BPA_EXCL" != "True" ]]; then
+  echo "VPC Block Public Access is on. The deploy would fail at the CloudFront VPC origin." >&2
+  echo "See docs/08-troubleshooting.md, section 'VPC Block Public Access', before continuing." >&2
+  exit 1
+fi
 read -r -p "Deploy the Kiro Insights PoC into this account? [y/N] " yn
 [[ "$yn" == "y" || "$yn" == "Y" ]] || exit 1
 

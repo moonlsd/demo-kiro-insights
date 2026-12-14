@@ -31,6 +31,7 @@ Full instructions: [docs/06-deployment-guide.md](docs/06-deployment-guide.md). A
 | `kiroRegion`, `platformRegion` | us-east-1, ap-southeast-1 | Kiro profile Region; data Region |
 | `edgeTokenCheck` | true | Reject requests without a valid Kiro token at CloudFront ([docs/11](docs/11-ingress-security.md)) |
 | `csvBackfill` | true | CSV report bucket and backfill Lambda ([docs/12](docs/12-csv-backfill.md)) |
+| `vpcBpaExclusion` | true | VPC Block Public Access exclusion for the PoC VPC only; needed because the account has `block-ingress` in ap-southeast-1 ([docs/11](docs/11-ingress-security.md#113-vpc-block-public-access)) |
 | `alertEmail` | "" | E-mail for alerts ([docs/14](docs/14-alerting-email.md)) |
 
 ## Layout

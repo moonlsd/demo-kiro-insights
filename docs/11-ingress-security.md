@@ -58,6 +58,7 @@ Kiro (us-east-1, account 615299732016)
 | Kiro secrets | `OTEL_EXPORTER_OTLP_ENDPOINT = https://dxxxx.cloudfront.net` | `OTEL_EXPORTER_OTLP_ENDPOINT = https://kiro-otel.<customer-domain>` |
 | Kiro console | Private connectivity: Public internet | Private connectivity: **AWS PrivateLink**, endpoint service name, endpoint service Region `ap-southeast-1` |
 | CSV bridge | Lambda in the Kiro account posts to CloudFront | Pull-based bridge in the platform account (see below) |
+| VPC Block Public Access | `allow-bidirectional` exclusion for the PoC VPC | No exclusion. Collector in private subnets with a NAT gateway or VPC endpoints ([11.3](#113-vpc-block-public-access)). |
 | Collector, pipeline, OpenSearch, dashboards | | Unchanged |
 
 ### Customer-provided prerequisites
@@ -103,3 +104,45 @@ This needs no cross-account event wiring; the bucket policy is the only cross-ac
 - Publish well before the 00:30 UTC daily export. A daily export that runs before the connection is ready fails, and Kiro doesn't resend it.
 - To change the private DNS name: turn off the export, publish, wait about 5 minutes, then turn it on with the new name.
 - To revoke Kiro's access, remove the allowed principal from the endpoint service.
+
+## 11.3 VPC Block Public Access
+
+VPC Block Public Access (BPA) is an account- and Region-level control that blocks traffic through internet gateways, overriding route tables and security groups. The PoC account has it set to **`block-ingress`** in ap-southeast-1 (managed by the account, exclusions allowed).
+
+### What BPA blocks in this design
+
+| Traffic | Path | Under `block-ingress` |
+|---|---|---|
+| CloudFront → internal ALB | CloudFront VPC origin (service-managed network interfaces in the ALB subnets, inbound through the internet gateway) | Blocked. CloudFormation fails at `Edge/Origin1/VpcOrigin`. |
+| Collector → ghcr.io, Secrets Manager, OpenSearch Ingestion | Task public IP → internet gateway | Blocked. Only NAT gateways and egress-only internet gateways may carry traffic. |
+| Kiro → CloudFront | Internet → CloudFront edge | Not affected (outside your VPC) |
+| OpenSearch domain, OpenSearch Ingestion, S3, CSV bridge Lambda | Not in this VPC | Not affected |
+
+### PoC setting
+
+`"vpcBpaExclusion": true` makes the platform stack create:
+
+```
+AWS::EC2::VPCBlockPublicAccessExclusion   VpcId = <PoC VPC>   InternetGatewayExclusionMode = allow-bidirectional
+```
+
+- **Scope:** only the PoC VPC. All other VPCs in the Region stay under `block-ingress`.
+- **Mode:** `allow-bidirectional` is the only mode that helps here. `allow-egress` applies only when the account mode is `block-bidirectional`, and CloudFront needs inbound access anyway.
+- **Ordering:** the collector service and the CloudFront distribution depend on the exclusion, so it exists before the VPC origin and the tasks are created, and it is removed after them.
+- **Lifetime:** deleted with the stack. The account-level BPA setting is never changed by this project.
+
+What stays protected inside the excluded VPC:
+
+| Resource | Inbound from the internet |
+|---|---|
+| Internal ALB | None. No public IP. Security group allows only the CloudFront origin-facing prefix list on port 80. |
+| Collector tasks (public IP, outbound only) | None. Security group allows ports 4318 and 13133 from the ALB security group only. |
+
+`scripts/deploy.sh` checks the BPA mode before deploying and stops if BPA is on while the exclusion is off. For other cases (exclusions not allowed, managed by an Organizations declarative policy), see [08-troubleshooting.md](08-troubleshooting.md#vpc-block-public-access).
+
+### Production: no exclusion needed
+
+With the PrivateLink design ([11.2](#112-private-connectivity-aws-privatelink-default-production-option)), the VPC can run under BPA without an exclusion:
+
+- **Inbound:** Kiro reaches the NLB through the VPC endpoint service. PrivateLink doesn't use the internet gateway, so BPA doesn't block it. CloudFront and its VPC origin are removed.
+- **Outbound:** move the collector tasks to private subnets without public IPs. Use either a **NAT gateway** (allowed under `block-ingress`; under `block-bidirectional` it needs an `allow-egress` exclusion for the NAT subnet) or **VPC interface endpoints** (Secrets Manager, CloudWatch Logs, ECR API and DKR, STS, OpenSearch Ingestion) plus an S3 gateway endpoint, with the collector image copied to Amazon ECR. The interface-endpoint option needs no internet path at all.

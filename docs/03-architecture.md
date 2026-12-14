@@ -39,6 +39,7 @@
 | CloudFront + VPC origin | Gives Kiro a public HTTPS name with a publicly trusted certificate without owning a domain. The ALB stays private; its security group accepts only CloudFront's origin-facing prefix list. |
 | CloudFront Function + key value store | Rejects requests without a valid Kiro token at the edge. See [11-ingress-security.md](11-ingress-security.md) for every layer that limits traffic to Kiro. |
 | CSV bucket + bridge Lambda (Kiro account) | Kiro's CSV report replayed as OTLP through the same pipeline, to fill days the OTel export missed ([12-csv-backfill.md](12-csv-backfill.md)). |
+| VPC BPA exclusion (`vpcBpaExclusion`) | The PoC account has VPC Block Public Access set to `block-ingress` in ap-southeast-1. That blocks both CloudFront VPC origins and the collector's outbound traffic through the internet gateway. An `allow-bidirectional` exclusion for this VPC only lets both work; the account setting is unchanged. Security groups remain the inbound control ([11-ingress-security.md](11-ingress-security.md#113-vpc-block-public-access)). |
 | Internal ALB | Health checks, rolling updates, and a path/method allowlist in front of the collector. |
 | Collector (ECS Fargate) | Token check, filtering, all data shaping, SigV4 signing. Runs in public subnets with a public IP for outbound traffic only (no NAT gateway); inbound is allowed only from the ALB. |
 | OpenSearch Ingestion | Managed OTLP intake, raw S3 archive, DLQ, routing to indices. |

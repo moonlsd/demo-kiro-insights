@@ -45,6 +45,17 @@ export class PlatformStack extends Stack {
       ],
     });
 
+    // VPC Block Public Access, when on in this Region, blocks the internet gateway for this VPC. CloudFront VPC
+    // origins and the collector's outbound calls (image pull, Secrets Manager, OpenSearch Ingestion) both need it.
+    // The exclusion applies to this VPC only; the account-level setting is unchanged.
+    let bpaExclusion: ec2.CfnVPCBlockPublicAccessExclusion | undefined;
+    if (cfg.vpcBpaExclusion) {
+      bpaExclusion = new ec2.CfnVPCBlockPublicAccessExclusion(this, 'BpaExclusion', {
+        vpcId: vpc.vpcId,
+        internetGatewayExclusionMode: 'allow-bidirectional',
+      });
+    }
+
     // ------------------------------------------------------------------ storage: raw archive + DLQ
     const archive = new s3.Bucket(this, 'Archive', {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -214,6 +225,8 @@ export class PlatformStack extends Stack {
       circuitBreaker: { rollback: true },
     });
 
+    if (bpaExclusion) service.node.addDependency(bpaExclusion);
+
     // ------------------------------------------------------------------ internal ALB
     const alb = new elbv2.ApplicationLoadBalancer(this, 'Alb', {
       vpc,
@@ -306,6 +319,8 @@ export class PlatformStack extends Stack {
       priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
       httpVersion: cloudfront.HttpVersion.HTTP2,
     });
+
+    if (bpaExclusion) distribution.node.addDependency(bpaExclusion);
 
     // ------------------------------------------------------------------ alerts
     const topic = new sns.Topic(this, 'Alerts', { topicName: `${NAMES.project}-alerts` });

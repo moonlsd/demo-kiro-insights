@@ -14,5 +14,6 @@
 | Q10 | Simulation size | 25 users | simulator default |
 | O1 | Domain and PrivateLink for production | The customer provides or provisions the domain, DNS records, certificate and endpoint service. The PoC documents the guideline only. | [11-ingress-security.md](11-ingress-security.md#customer-provided-prerequisites) |
 | O2 | Pseudonymization | Removed; out of scope (see Q3) | |
+| Q11 | VPC Block Public Access is `block-ingress` in ap-southeast-1 (account-managed, exclusions allowed) | Approved: `allow-bidirectional` exclusion for the PoC VPC only. Production uses no exclusion. | `vpcBpaExclusion: true`; [11-ingress-security.md](11-ingress-security.md#113-vpc-block-public-access) |
 
 No open questions remain for the PoC.

@@ -21,6 +21,7 @@
       "platformRegion": "ap-southeast-1",
       "edgeTokenCheck": true,
       "csvBackfill": true,
+      "vpcBpaExclusion": true,
       "allowedCidrs": [],
       "alertEmail": "",
       "opensearchVersion": "2.19",
