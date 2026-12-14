@@ -2,6 +2,17 @@
 
 Alerts flow as: OpenSearch Alerting monitor → notification channel **Kiro Insights SNS** (`kiro-insights-sns`) → SNS topic `kiro-insights-alerts` → e-mail subscribers.
 
+```mermaid
+flowchart LR
+    MON["OpenSearch Alerting monitors<br/>kiro-daily-data-missing<br/>kiro-events-silent<br/>kiro-tool-error-rate<br/>kiro-users-high-utilization"]
+    CH["Notification channel<br/>Kiro Insights SNS (kiro-insights-sns)"]
+    TOPIC["SNS topic<br/>kiro-insights-alerts"]
+    MAIL["E-mail subscribers"]
+    MON --> CH
+    CH -- "publishes with IAM role<br/>kiro-insights-opensearch-sns-#lt;region#gt;" --> TOPIC
+    TOPIC --> MAIL
+```
+
 The PoC creates the topic, the IAM role OpenSearch uses to publish (`kiro-insights-opensearch-sns-<region>`), the channel and the monitors. No e-mail is subscribed by default.
 
 ## 14.1 Turn on e-mail

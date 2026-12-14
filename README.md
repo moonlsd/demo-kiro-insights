@@ -2,10 +2,28 @@
 
 Dashboards for Kiro Enterprise usage on Amazon OpenSearch Service. The data comes from Kiro's two OpenTelemetry exports (daily metrics and real-time events). Kiro's CSV report is replayed through the same pipeline to fill days the OTel export missed.
 
+```mermaid
+flowchart LR
+    subgraph kiro["Kiro (us-east-1)"]
+        KIRO["Kiro service"]
+        S3[("S3 CSV bucket")]
+        BRIDGE["Lambda csv-bridge"]
+    end
+    subgraph platform["Platform (ap-southeast-1)"]
+        CF["CloudFront<br/>edge token check"]
+        ALB["Internal ALB"]
+        COL["OTel Collector<br/>ECS Fargate"]
+        OSI["OpenSearch Ingestion"]
+        OS["OpenSearch + Dashboards"]
+    end
+    KIRO -- "OTel metrics and events" --> CF
+    KIRO -- "CSV report" --> S3
+    S3 --> BRIDGE
+    BRIDGE -- "OTLP" --> CF
+    CF --> ALB --> COL --> OSI --> OS
 ```
-Kiro (us-east-1) ─OTel─► CloudFront (edge token check) → internal ALB → OTel Collector (ECS Fargate)
-      └─CSV─► S3 → Lambda csv-bridge ─OTLP─┘          → OpenSearch Ingestion → OpenSearch + Dashboards (ap-southeast-1)
-```
+
+Full diagram and component roles: [docs/03-architecture.md](docs/03-architecture.md).
 
 **Scope.**
 - **Ingress:** the PoC uses a public, token-protected CloudFront endpoint. Production uses AWS PrivateLink by default, with the domain, certificate and endpoint service provided by the customer ([docs/11](docs/11-ingress-security.md)).

@@ -2,37 +2,65 @@
 
 ## 3.1 PoC architecture (what the code deploys)
 
+```mermaid
+flowchart TB
+    subgraph kiroacct["Kiro profile account (us-east-1)"]
+        KIRO["Kiro service"]
+        subgraph kside["KiroInsights-KiroSide stack"]
+            SEC["Secrets otel-metrics, otel-events"]
+            KMS["KMS key<br/>q.amazonaws.com may decrypt via Secrets Manager"]
+            CSVB[("S3 CSV bucket")]
+            BRIDGE["Lambda csv-bridge<br/>CSV to the same OTLP datapoints, metrics token"]
+        end
+    end
+
+    subgraph platform["KiroInsights-Platform stack (default ap-southeast-1)"]
+        CF["CloudFront<br/>https://dxxxx.cloudfront.net, public certificate"]
+        FN["CloudFront Function<br/>POST /v1/metrics or /v1/logs with a valid token digest<br/>else 401 or 404"]
+        ALB["Internal ALB :80<br/>POST /v1/metrics and /v1/logs only, else 404"]
+        COL["ECS Fargate: OpenTelemetry Collector<br/>contrib 0.166.0, ARM64<br/>bearer-token check, keep service.name=kiro-enterprise only<br/>normalize attributes, doc_id"]
+        subgraph osi["OpenSearch Ingestion pipeline kiro-insights"]
+            ENTRY["kiro-entry"]
+            DAILY["kiro-daily: flatten"]
+            EVENTS["kiro-events: flatten, route chat / tool / other"]
+        end
+        RAW[("S3 raw/")]
+        DLQ[("S3 dlq/")]
+        subgraph os["OpenSearch Service domain kiro-insights: 2.19, FGAC, encrypted"]
+            IDXD[("kiro-daily-YYYY")]
+            IDXE[("kiro-events-chat / -tool- / -other-YYYY.MM")]
+            DASH["5 dashboards<br/>users: admin (full), kiro-viewer (read-only)"]
+            MON["4 alert monitors"]
+        end
+        SNS["SNS topic, optional e-mail"]
+    end
+
+    KIRO -. "reads endpoint and token" .-> SEC
+    SEC -.- KMS
+    KIRO -- "OTel daily metrics, HTTP/protobuf" --> CF
+    KIRO -- "OTel real-time events, gzip" --> CF
+    KIRO -- "CSV report 02:00 UTC" --> CSVB
+    CSVB -- "ObjectCreated" --> BRIDGE
+    BRIDGE -- "OTLP" --> CF
+    CF --- FN
+    CF -- "VPC origin, private" --> ALB
+    ALB --> COL
+    COL -- "SigV4, osis:Ingest" --> ENTRY
+    ENTRY -- "raw copy" --> RAW
+    ENTRY -- "metrics" --> DAILY
+    ENTRY -- "logs" --> EVENTS
+    DAILY -- "_id = doc_id" --> IDXD
+    EVENTS -- "_id = doc_id" --> IDXE
+    DAILY -. "failures" .-> DLQ
+    EVENTS -. "failures" .-> DLQ
+    IDXD --> DASH
+    IDXE --> DASH
+    IDXD --> MON
+    IDXE --> MON
+    MON --> SNS
 ```
- Kiro profile (us-east-1)                         Platform Region (default ap-southeast-1)
- ─────────────────────────                        ─────────────────────────────────────────────────────────────
- Kiro service                                     
-  ├─ OTel daily metrics (HTTP/protobuf) ─┐        
-  ├─ OTel real-time events (gzip)  ──────┤        
-  └─ CSV report 02:00 UTC ─► S3 ─► Lambda csv-bridge (CSV → same OTLP datapoints, metrics token)
-                                         │ HTTPS, Authorization: Bearer <token>
- KiroInsights-KiroSide stack             ▼
-  • KMS key (q.amazonaws.com decrypt     CloudFront  (https://dxxxx.cloudfront.net, public certificate)
-    via Secrets Manager)                     │ CloudFront Function: POST /v1/metrics|/v1/logs + valid token digest, else 401/404
-  • secrets otel-metrics, otel-events        │ VPC origin (private, no public ALB)
-  • CSV bucket + csv-bridge Lambda           ▼
-                                         Internal ALB  :80  POST /v1/metrics, /v1/logs only; everything else 404
-                                             │
-                                             ▼
-                                         ECS Fargate: OpenTelemetry Collector (contrib 0.166.0, ARM64)
-                                           bearer-token check · keep service.name=kiro-enterprise only
-                                           normalize attributes · doc_id
-                                             │ SigV4 (osis:Ingest)
-                                             ▼
-                                         OpenSearch Ingestion pipeline "kiro-insights"
-                                           kiro-entry → raw copy to S3 (raw/)
-                                             ├─ kiro-daily  : flatten → kiro-daily-YYYY        (_id = doc_id)
-                                             └─ kiro-events : flatten → kiro-events-chat-YYYY.MM / -tool- / -other-
-                                             │                              failures → S3 dlq/
-                                             ▼
-                                         OpenSearch Service domain "kiro-insights" (2.19, FGAC, encrypted)
-                                           5 dashboards · 4 alert monitors → SNS (optional e-mail)
-                                           users: admin (full), kiro-viewer (read-only)
-```
+
+All calls into CloudFront are HTTPS with `Authorization: Bearer <token>`.
 
 | Component | Why |
 |---|---|

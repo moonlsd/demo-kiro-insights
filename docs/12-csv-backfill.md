@@ -6,16 +6,25 @@ Kiro tries each daily OpenTelemetry export up to 3 times and then gives up on th
 
 ## 12.2 Design
 
+```mermaid
+flowchart TB
+    KIRO["Kiro (us-east-1)"]
+    S3[("S3 CSV bucket")]
+    SEC["Secret kiro-insights/otel-metrics<br/>endpoint and token"]
+    BRIDGE["Lambda kiro-insights-csv-bridge<br/>Kiro account, us-east-1<br/>reads each row by header name, emits the same<br/>kiro.daily.* datapoints Kiro's OTel export sends"]
+    CF["CloudFront"]
+    COL["Collector"]
+    OSI["OpenSearch Ingestion"]
+    IDX[("kiro-daily-YYYY")]
+
+    KIRO -- "CSV report, 02:00 UTC" --> S3
+    S3 -- "ObjectCreated<br/>prefix kiro/AWSLogs/, suffix .csv" --> BRIDGE
+    SEC -.-> BRIDGE
+    BRIDGE -- "OTLP/HTTP JSON" --> CF
+    CF --> COL --> OSI --> IDX
 ```
-Kiro (us-east-1) ── 02:00 UTC ──► S3  s3://<CsvBucketName>/kiro/AWSLogs/<acct>/KiroLogs/user_report/<region>/YYYY/MM/DD/00/*.csv
-                                     │ ObjectCreated (prefix kiro/AWSLogs/, suffix .csv)
-                                     ▼
-                                  Lambda kiro-insights-csv-bridge  (Kiro account, us-east-1)
-                                     reads each row by header name → the same kiro.daily.* datapoints Kiro's OTel export sends
-                                     │ OTLP/HTTP JSON, endpoint + token from secret kiro-insights/otel-metrics
-                                     ▼
-                                  CloudFront → collector → OpenSearch Ingestion → kiro-daily-YYYY
-```
+
+Object key: `s3://<CsvBucketName>/kiro/AWSLogs/<acct>/KiroLogs/user_report/<region>/YYYY/MM/DD/00/*.csv`.
 
 - **One pipeline.** CSV data goes through the same collector, so it gets the same renaming, `doc_id`, raw archive and dead-letter queue.
 - **Same document IDs.** The collector's `doc_id` is built from date, user, client, metric and a normalized breakdown (lowercase, `-` and `.` replaced by `_`). A CSV row therefore produces the same `_id` as the matching OTel datapoint:

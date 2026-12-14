@@ -35,16 +35,21 @@ When traffic must not cross the public internet, the default design is **AWS Pri
 
 ### Target architecture
 
-```
-Kiro (us-east-1, account 615299732016)
-  └─ interface VPC endpoint (in Kiro's VPC, created by Kiro) ──PrivateLink, cross-Region──►
-       VPC endpoint service (platform account, ap-southeast-1)
-         private DNS name: kiro-otel.<customer-domain>   (verified with a TXT record)
-         allowed principal: arn:aws:iam::615299732016:root
-         supported Regions: us-east-1
-           └─ internal NLB :443, TLS listener, ACM public certificate for kiro-otel.<customer-domain>
-                └─ target group: collector tasks, TCP 4318, health check HTTP :13133 /
-                     └─ collector (unchanged) → OpenSearch Ingestion → OpenSearch
+```mermaid
+flowchart TB
+    subgraph kiro["Kiro (us-east-1, account 615299732016)"]
+        VPCE["Interface VPC endpoint<br/>in Kiro's VPC, created by Kiro"]
+    end
+    subgraph plat["Platform account (ap-southeast-1)"]
+        SVC["VPC endpoint service<br/>private DNS name: kiro-otel.#lt;customer-domain#gt;, verified with a TXT record<br/>allowed principal: arn:aws:iam::615299732016:root<br/>supported Regions: us-east-1"]
+        NLB["Internal NLB :443<br/>TLS listener, public ACM certificate for kiro-otel.#lt;customer-domain#gt;"]
+        TG["Target group: collector tasks<br/>TCP 4318, health check HTTP :13133 /"]
+        COL["Collector (unchanged)"]
+        OSI["OpenSearch Ingestion"]
+        OS["OpenSearch"]
+    end
+    VPCE -- "PrivateLink, cross-Region" --> SVC
+    SVC --> NLB --> TG --> COL --> OSI --> OS
 ```
 
 ### What changes compared with the PoC
